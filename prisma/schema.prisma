@@ -1,0 +1,117 @@
+// Esquema v1: Sistema de gestión de horarios de colaboradores.
+// Fechas: fecha local de America/Lima (DATE). Horas: "HH:MM" local, múltiplos de 30 min entre 10:30 y 23:30.
+
+generator client {
+  provider = "prisma-client"
+  output   = "../src/generated/prisma"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+enum Rol {
+  ADMIN
+  COLABORADOR
+}
+
+enum TipoSolicitud {
+  PUNTUAL
+  RECURRENTE
+}
+
+enum EstadoSolicitud {
+  PENDIENTE
+  APROBADA
+  RECHAZADA
+  CANCELADA
+}
+
+model Usuario {
+  id                       Int      @id @default(autoincrement())
+  nombre                   String
+  correo                   String   @unique
+  hash_contrasena          String
+  rol                      Rol
+  /// Hex (#RRGGBB). Nulo en administradores. Único entre colaboradores activos (índice parcial en la migración).
+  color                    String?  @db.VarChar(7)
+  activo                   Boolean  @default(true)
+  /// Obliga a cambiar la contraseña inicial en el primer ingreso.
+  debe_cambiar_contrasena  Boolean  @default(true)
+  creado_en                DateTime @default(now())
+
+  turnos                   Turno[]                     @relation("TurnoColaborador")
+  turnos_creados           Turno[]                     @relation("TurnoCreador")
+  solicitudes              SolicitudNoDisponibilidad[] @relation("SolicitudColaborador")
+  solicitudes_revisadas    SolicitudNoDisponibilidad[] @relation("SolicitudRevisor")
+  auditorias               Auditoria[]
+}
+
+model Turno {
+  id                     Int      @id @default(autoincrement())
+  colaborador_id         Int
+  fecha                  DateTime @db.Date
+  hora_inicio            String   @db.VarChar(5)
+  hora_fin               String   @db.VarChar(5)
+  creado_por             Int
+  /// RN-06: se guardó pese a la advertencia "Horario no disponible".
+  forzado                Boolean  @default(false)
+  solicitud_ignorada_id  Int?
+  creado_en              DateTime @default(now())
+  actualizado_en         DateTime @updatedAt
+
+  colaborador         Usuario                    @relation("TurnoColaborador", fields: [colaborador_id], references: [id])
+  creador             Usuario                    @relation("TurnoCreador", fields: [creado_por], references: [id])
+  solicitud_ignorada  SolicitudNoDisponibilidad? @relation(fields: [solicitud_ignorada_id], references: [id])
+
+  @@index([fecha])
+  @@index([colaborador_id, fecha])
+}
+
+model SolicitudNoDisponibilidad {
+  id              Int             @id @default(autoincrement())
+  colaborador_id  Int
+  tipo            TipoSolicitud
+  /// Solo PUNTUAL.
+  fecha           DateTime?       @db.Date
+  /// Solo RECURRENTE: 1 = lunes ... 7 = domingo (ISO).
+  dia_semana      Int?            @db.SmallInt
+  fecha_desde     DateTime?       @db.Date
+  fecha_hasta     DateTime?       @db.Date
+  hora_inicio     String          @db.VarChar(5)
+  hora_fin        String          @db.VarChar(5)
+  motivo          String?
+  estado          EstadoSolicitud @default(PENDIENTE)
+  motivo_rechazo  String?
+  revisado_por    Int?
+  revisado_en     DateTime?
+  creado_en       DateTime        @default(now())
+  actualizado_en  DateTime        @updatedAt
+
+  colaborador        Usuario  @relation("SolicitudColaborador", fields: [colaborador_id], references: [id])
+  revisor            Usuario? @relation("SolicitudRevisor", fields: [revisado_por], references: [id])
+  turnos_forzados    Turno[]
+
+  @@index([colaborador_id, estado])
+  @@index([estado])
+}
+
+model Auditoria {
+  id          Int      @id @default(autoincrement())
+  usuario_id  Int
+  accion      String
+  entidad     String
+  entidad_id  Int?
+  detalle     Json?
+  fecha_hora  DateTime @default(now())
+
+  usuario Usuario @relation(fields: [usuario_id], references: [id])
+
+  @@index([entidad, entidad_id])
+  @@index([fecha_hora])
+}
+
+model Configuracion {
+  clave  String @id
+  valor  String
+}
